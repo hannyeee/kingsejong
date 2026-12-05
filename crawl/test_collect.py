@@ -211,6 +211,20 @@ class CollectorTests(unittest.TestCase):
             self.regular.download_url, self.bold.download_url,
         ])
 
+    def test_baseline_deduplicates_without_publishing_existing_fonts(self):
+        existing = self.root / "baseline"
+        self.assertEqual(self.run_download(existing, self.regular), (0, ""))
+        manifest = self.root / "sources.json"
+        manifest.write_text(json.dumps([asdict(self.regular), asdict(self.bold)]), encoding="utf-8")
+        output = self.root / "inbox"
+        self.assertEqual(self.run_command(
+            output, "download", str(manifest), "--baseline", str(existing / "sources.csv"),
+        ), (0, ""))
+        _, rows = collector.read_catalog(output / "sources.csv")
+        self.assertEqual([row["style"] for row in rows], ["Bold"])
+        events = list((output / "registrations").glob("*.json"))
+        self.assertEqual([event.stem for event in events], [sha256(self.bold_bytes).hexdigest()])
+
     def test_robots_block_returns_failure_and_collects_other_source(self):
         output = self.root / "robots"
         blocked = replace(self.bold, noonnu_url=f"{collector.NOONNU}/font_page/2")

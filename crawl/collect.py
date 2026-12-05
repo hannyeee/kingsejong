@@ -307,7 +307,7 @@ def save_license(folder: Path, official_text: str, path: PurePosixPath | None, l
     return license_file
 
 
-def collect(web: Web, sources, output: Path, limit: int, *, naver: bool = False) -> int:
+def collect(web: Web, sources, output: Path, limit: int, *, naver: bool = False, baseline=()) -> int:
     output.mkdir(parents=True, exist_ok=True)
     with FileLock(str(output / ".crawl.lock"), timeout=5):
         catalog = output / "sources.csv"
@@ -317,10 +317,10 @@ def collect(web: Web, sources, output: Path, limit: int, *, naver: bool = False)
         for row in rows:
             publish_registration(output, row)
         signatures = {
-            (key(row["font_family"]), key(row["font_subfamily"])) for row in rows
+            (key(row["font_family"]), key(row["font_subfamily"])) for row in chain(rows, baseline)
             if row.get("font_family") and row.get("font_subfamily")
         }
-        hashes = {row.get("sha256") for row in rows}
+        hashes = {row.get("sha256") for row in chain(rows, baseline)}
         existing_urls = {row["source_url"] for row in rows}
         existing_pages = {row["noonnu_url"] for row in rows}
         license_cache = {}
@@ -449,6 +449,7 @@ def main() -> int:
     discover.add_argument("--page", type=int, default=1)
     download = commands.add_parser("download", help="Download a JSON list of reviewed official URLs")
     download.add_argument("manifest", type=Path)
+    download.add_argument("--baseline", type=Path, help="Also deduplicate against an existing catalog")
     naver = commands.add_parser("collect-naver", help="Match one Noonnu page against Naver's official catalog")
     naver.add_argument("--page", type=int, default=1)
     naver.add_argument("--limit", type=int, default=5)
@@ -497,7 +498,14 @@ def main() -> int:
             if not isinstance(data, list):
                 raise ValueError("Manifest must be a JSON array")
             sources = [Source(**entry) for entry in data]
-            return collect(web, sources, args.output, sys.maxsize)
+            baseline = []
+            if args.baseline is not None:
+                with args.baseline.open(encoding="utf-8-sig", newline="") as stream:
+                    reader = csv.DictReader(stream)
+                    if not {"sha256", "font_family", "font_subfamily"}.issubset(reader.fieldnames or ()):
+                        raise ValueError("Baseline catalog is missing deduplication columns")
+                    baseline = list(reader)
+            return collect(web, sources, args.output, sys.maxsize, baseline=baseline)
         except (requests.RequestException, OSError, TypeError, ValueError, KeyError) as error:
             print(error, file=sys.stderr)
             return 1
